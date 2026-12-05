@@ -1,0 +1,51 @@
+    body{
+        background-image:url("../images/background.jpeg");
+        background-size: cover;
+        font-family: 'Courier New', Courier, monospace;
+        
+    }
+    .titles{
+        font-weight: bold;
+        
+        padding: 10px;
+        text-align: left;
+
+
+    }
+    .menu{
+        text-align: right;
+        font-family: 'Franklin Gothic Medium', 'Arial Narrow', Arial, sans-serif;
+        text-decoration: none;
+        border: 2px solid black;
+        border-width: 2px;
+        color: black;
+        text-shadow: violet;
+        background-color: white;
+        
+        
+    }
+    .resume{
+            
+            text-align: justify;
+    }
+    .anchorwrap{
+        text-align: center;
+    
+    }
+    .white{
+        background-color: white;
+        padding: 30px;
+     
+        margin:0 auto;
+    }
+    .menu2{
+        text-align: right;
+    }
+    .move{
+       display: block;
+       text-align: center;
+       margin-top:30px;
+       margin-right:20px;
+    }
+
+

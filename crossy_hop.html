@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>Road Hopper</title>
+<style>
+  :root { color-scheme: dark; --bg:#101827; --panel:#182437; --ink:#f5f7fb; --muted:#aab7c8; --accent:#ffd166; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:18px; background:radial-gradient(ellipse at top,#243751 0%,#101827 62%); color:var(--ink); font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .game-shell { width:min(100%,480px); padding:18px; border:1px solid #34445b; border-radius:22px; background:rgba(17,28,44,.94); box-shadow:0 24px 70px #0007; }
+  .topline { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 2px 12px; }
+  h1 { margin:0; font-size:clamp(22px,5vw,29px); letter-spacing:-.04em; }
+  .scoreboard { display:flex; gap:8px; }
+  .stat { min-width:72px; padding:7px 11px; border-radius:12px; background:#26364c; text-align:center; }
+  .stat small { display:block; color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.09em; }
+  .stat strong { font-size:19px; font-variant-numeric:tabular-nums; }
+  .stage { position:relative; overflow:hidden; border:3px solid #34445b; border-radius:16px; background:#6caa62; touch-action:none; }
+  canvas { display:block; width:100%; height:auto; aspect-ratio:420/600; }
+  .overlay { position:absolute; inset:0; display:grid; place-items:center; padding:22px; background:#0b1422b8; text-align:center; }
+  .overlay[hidden] { display:none; }
+  .dialog { max-width:290px; padding:22px; border:1px solid #ffffff35; border-radius:18px; background:#17263beF; box-shadow:0 14px 35px #0006; }
+  .dialog h2 { margin:0 0 8px; font-size:27px; }
+  .dialog p { margin:0 0 16px; color:#d0d9e5; }
+  button { border:0; border-radius:12px; padding:11px 18px; color:#172033; background:var(--accent); font:700 15px system-ui,sans-serif; cursor:pointer; }
+  button:focus-visible { outline:3px solid white; outline-offset:3px; }
+  .controls { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:13px; }
+  .hint { color:var(--muted); font-size:12px; }
+  .pad { display:grid; grid-template-columns:repeat(3,40px); grid-template-rows:repeat(2,34px); gap:4px; }
+  .pad button { padding:0; border-radius:9px; background:#2a3b53; color:white; font-size:17px; }
+  .pad .up { grid-column:2; grid-row:1; }
+  .pad .left { grid-column:1; grid-row:2; }
+  .pad .down { grid-column:2; grid-row:2; }
+  .pad .right { grid-column:3; grid-row:2; }
+  .footer { margin:12px 2px 0; color:#8393a9; font-size:11px; text-align:center; }
+  @media (max-width:390px) { body{padding:8px}.game-shell{padding:12px}.hint{max-width:145px} }
+</style>
+</head>
+<body>
+<main class="game-shell" aria-label="Road Hopper game">
+  <div class="topline">
+    <h1>🐥 Road Hopper</h1>
+    <div class="scoreboard">
+      <div class="stat"><small>Score</small><strong id="score">0</strong></div>
+      <div class="stat"><small>Best</small><strong id="best">0</strong></div>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="420" height="600" aria-label="Game board. Use arrow keys or WASD to move."></canvas>
+    <div class="overlay" id="overlay">
+      <div class="dialog">
+        <h2 id="overlayTitle">Ready to hop?</h2>
+        <p id="overlayText">Cross the busy road. Keep moving, and don't get hit!</p>
+        <button id="startBtn" type="button">Play game</button>
+      </div>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="hint">Move with <b>arrow keys</b> or <b>WASD</b>.<br>On phones, swipe or use the arrows.</div>
+    <div class="pad" aria-label="Touch controls">
+      <button class="up" data-move="up" aria-label="Move up">▲</button>
+      <button class="left" data-move="left" aria-label="Move left">◀</button>
+      <button class="down" data-move="down" aria-label="Move down">▼</button>
+      <button class="right" data-move="right" aria-label="Move right">▶</button>
+    </div>
+  </div>
+  <div class="footer">A tiny arcade game · Made to be embedded</div>
+</main>
+<script>
+(() => {
+  "use strict";
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+  const overlay = document.getElementById("overlay");
+  const titleEl = document.getElementById("overlayTitle");
+  const textEl = document.getElementById("overlayText");
+  const startBtn = document.getElementById("startBtn");
+
+  const W = 420, H = 600, COLS = 7, TILE = 60, PLAYER_SCREEN_ROW = 8;
+  const COLORS = ["#ef626c", "#f6bd60", "#4d96ff", "#9b72cf", "#f28482"];
+  let player, cars, running = false, gameOver = false, score = 0, best = 0;
+  let lastTime = 0, spawnAhead = 0, animationId = 0;
+
+  try { best = Number(localStorage.getItem("roadHopperBest") || 0) || 0; } catch (_) {}
+  bestEl.textContent = best;
+
+  const mod = (n,m) => ((n % m) + m) % m;
+  function terrain(progress) {
+    // Four road rows followed by a safe grassy row.
+    return mod(progress, 5) === 0 ? "grass" : "road";
+  }
+  function laneData(progress) {
+    const dir = mod(progress, 2) ? 1 : -1;
+    const speed = 75 + mod(progress * 17, 65);
+    return { dir, speed, color: COLORS[mod(progress, COLORS.length)] };
+  }
+  function reset() {
+    player = { x:3, progress:0 };
+    cars = [];
+    score = 0;
+    spawnAhead = 0;
+    scoreEl.textContent = "0";
+    for (let p=1; p<20; p++) ensureLane(p);
+    gameOver = false;
+  }
+  function ensureLane(p) {
+    if (terrain(p) !== "road" || cars.some(c => c.progress === p)) return;
+    const lane = laneData(p);
+    const count = 2 + mod(p,2);
+    for (let i=0; i<count; i++) {
+      const spacing = W / count;
+      cars.push({
+        progress:p,
+        x: i*spacing + (mod(p*31,70)),
+        w: 42 + mod(p*13+i*7,18),
+        h: 34,
+        speed: lane.speed * lane.dir,
+        color: COLORS[mod(p+i*2, COLORS.length)]
+      });
+    }
+  }
+  function start() {
+    reset();
+    running = true;
+    overlay.hidden = true;
+    lastTime = performance.now();
+    cancelAnimationFrame(animationId);
+    animationId = requestAnimationFrame(loop);
+  }
+  function endGame() {
+    running = false;
+    gameOver = true;
+    if (score > best) {
+      best = score;
+      bestEl.textContent = best;
+      try { localStorage.setItem("roadHopperBest", String(best)); } catch (_) {}
+    }
+    titleEl.textContent = "Game over!";
+    textEl.textContent = `You crossed ${score} ${score === 1 ? "lane" : "lanes"}. Want another try?`;
+    startBtn.textContent = "Play again";
+    overlay.hidden = false;
+    draw();
+  }
+  function move(direction) {
+    if (!running) return;
+    const oldProgress = player.progress;
+    if (direction === "up") player.progress++;
+    if (direction === "down") player.progress = Math.max(0, player.progress-1);
+    if (direction === "left") player.x = Math.max(0, player.x-1);
+    if (direction === "right") player.x = Math.min(COLS-1, player.x+1);
+    score = Math.max(score, player.progress);
+    scoreEl.textContent = score;
+    if (player.progress > oldProgress) {
+      for (let p=player.progress+1; p<player.progress+18; p++) ensureLane(p);
+    }
+    checkCollision();
+    draw();
+  }
+  function checkCollision() {
+    if (terrain(player.progress) !== "road") return;
+    const centerX = (player.x+.5)*TILE;
+    for (const car of cars) {
+      if (car.progress === player.progress && centerX > car.x-18 && centerX < car.x+car.w+18) {
+        endGame();
+        return;
+      }
+    }
+  }
+  function roundedRect(x,y,w,h,r,color) {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.roundRect(x,y,w,h,r); ctx.fill();
+  }
+  function draw() {
+    ctx.clearRect(0,0,W,H);
+    for (let screenRow=0; screenRow<10; screenRow++) {
+      const p = player.progress + (PLAYER_SCREEN_ROW-screenRow);
+      const y = screenRow*TILE;
+      if (terrain(p) === "grass") {
+        ctx.fillStyle = (mod(p,2) ? "#77b96b" : "#6eae63");
+        ctx.fillRect(0,y,W,TILE);
+        // Small grass flecks
+        ctx.fillStyle = "#9bd184";
+        for (let i=0;i<7;i++) {
+          const x=mod(p*43+i*67, W-5);
+          ctx.fillRect(x,y+mod(i*13+p*7,48)+5,3,7);
+        }
+      } else {
+        ctx.fillStyle = "#424b58"; ctx.fillRect(0,y,W,TILE);
+        ctx.fillStyle = "#f6d365";
+        for (let x=12; x<W; x+=92) ctx.fillRect(x,y+TILE/2-2,42,4);
+      }
+    }
+    // Render vehicles in visible lanes.
+    for (const car of cars) {
+      const screenRow = PLAYER_SCREEN_ROW - (car.progress-player.progress);
+      if (screenRow < 0 || screenRow >= 10) continue;
+      const y = screenRow*TILE + 13;
+      roundedRect(car.x,y,car.w,34,8,car.color);
+      roundedRect(car.x+8,y+4,Math.max(12,car.w-16),11,4,"#d9efff");
+      ctx.fillStyle="#202a38";
+      ctx.beginPath(); ctx.arc(car.x+9,y+31,5,0,Math.PI*2); ctx.arc(car.x+car.w-9,y+31,5,0,Math.PI*2); ctx.fill();
+    }
+    // Player sits in a fixed lower-middle row.
+    const px = player.x*TILE+30, py = PLAYER_SCREEN_ROW*TILE+30;
+    ctx.font = "39px system-ui, sans-serif";
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText("🐥",px,py+1);
+    // Soft bottom vignette for depth.
+    const grad=ctx.createLinearGradient(0,H-100,0,H);
+    grad.addColorStop(0,"#00000000"); grad.addColorStop(1,"#00000018");
+    ctx.fillStyle=grad; ctx.fillRect(0,H-100,W,100);
+  }
+  function loop(now) {
+    if (!running) return;
+    const dt = Math.min((now-lastTime)/1000, .04);
+    lastTime = now;
+    for (const car of cars) {
+      car.x += car.speed*dt;
+      if (car.speed > 0 && car.x > W+30) car.x = -car.w-30;
+      if (car.speed < 0 && car.x < -car.w-30) car.x = W+30;
+    }
+    cars = cars.filter(c => c.progress >= player.progress-3 && c.progress < player.progress+20);
+    checkCollision();
+    draw();
+    if (running) animationId = requestAnimationFrame(loop);
+  }
+  function handleKey(e) {
+    const map = {ArrowUp:"up",w:"up",W:"up",ArrowDown:"down",s:"down",S:"down",ArrowLeft:"left",a:"left",A:"left",ArrowRight:"right",d:"right",D:"right"};
+    const dir = map[e.key];
+    if (dir) { e.preventDefault(); move(dir); }
+    if ((e.key===" " || e.key==="Enter") && !running) { e.preventDefault(); start(); }
+  }
+  window.addEventListener("keydown", handleKey);
+  document.querySelectorAll("[data-move]").forEach(btn => {
+    btn.addEventListener("click", () => move(btn.dataset.move));
+  });
+  let touchStart = null;
+  canvas.addEventListener("pointerdown", e => { touchStart = {x:e.clientX,y:e.clientY}; });
+  canvas.addEventListener("pointerup", e => {
+    if (!touchStart) return;
+    const dx=e.clientX-touchStart.x, dy=e.clientY-touchStart.y;
+    touchStart=null;
+    if (Math.max(Math.abs(dx),Math.abs(dy)) < 18) return;
+    move(Math.abs(dx)>Math.abs(dy) ? (dx>0?"right":"left") : (dy<0?"up":"down"));
+  });
+  startBtn.addEventListener("click", start);
+  reset();
+  draw();
+})();
+</script>
+</body>
+</html>
